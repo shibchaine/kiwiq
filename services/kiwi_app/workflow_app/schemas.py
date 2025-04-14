@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, validator, ConfigDict, field_validator, m
 
 from kiwi_app.workflow_app.constants import LaunchStatus, WorkflowRunStatus, NotificationType, HITLJobStatus, SchemaType
 # Import base User/Org schemas if needed for nesting, or use full models if simpler
-from kiwi_app.auth.schemas import UserRead, OrganizationRead
+# from kiwi_app.auth.schemas import UserRead, OrganizationRead
 # Import GraphSchema for type hinting if needed, but graph_config will be stored as Dict
 from workflow_service.graph.graph import GraphSchema
 # Import event schemas for detailing run results
@@ -134,7 +134,7 @@ class WorkflowRunUpdate(BaseModel):
 class WorkflowRunRead(WorkflowRunBase):
     """Schema for reading a WorkflowRun summary (SQL data mainly)."""
     id: uuid.UUID
-    workflow_id: uuid.UUID
+    workflow_id: Optional[uuid.UUID] = None
     owner_org_id: uuid.UUID
     triggered_by_user_id: Optional[uuid.UUID] = None
     started_at: Optional[datetime] = None
