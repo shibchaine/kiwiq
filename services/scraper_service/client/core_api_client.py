@@ -14,15 +14,23 @@ from pydantic import TypeAdapter
 
 from scraper_service.client.utils.url_helper import extract_urn_from_url, encode_urn
 from scraper_service.settings import rapid_api_settings
-from scraper_service.client.schemas import (
+from scraper_service.client.schemas.activity_schema import GetProfileCommentResponse
+from scraper_service.client.schemas.profile_schema import (
     ProfileResponse,
     ProfileRequest,
     CompanyRequest,
-    CompanyResponse,
-    GetProfileCommentResponse,
-
- 
+    CompanyResponse
 )
+from scraper_service.client.schemas.posts_schema import (
+    
+    ProfilePostCommentsRequest
+)
+
+from scraper_service.client.schemas.activity_schema import (
+    GetProfileCommentResponse
+)
+
+
 from pydantic import BaseModel
 
 
@@ -31,6 +39,8 @@ logger = get_logger(__name__)
 
 # Generic type for Pydantic models
 T = TypeVar('T', bound=BaseModel)
+
+
 
  #This module covers the core api client for the rapid api
  #First api is for validating the api key , basically to check if the api key is valid or not
@@ -66,6 +76,9 @@ class RapidAPIClient(Generic[T]):
         if not self.api_key:
             logger.warning("RapidAPI key is not set. API requests will fail.")
 
+    def _get_url(self, endpoint: str) -> str:
+        return f"https://{self.base_url}{endpoint}"
+    
     def validate_api_key(self) -> bool:
         """
         Validate that the API key is set.
@@ -74,70 +87,93 @@ class RapidAPIClient(Generic[T]):
             bool: True if API key is set, False otherwise.
         """
         return bool(self.api_key)
+    
+    async def parse_response(self, response: aiohttp.ClientResponse) -> Dict[str, Any]:
+        """
+        Parses the HTTP response from aiohttp.
 
-    async def make_get_request(self, endpoint: str, response_model: Type[T] = None) -> Union[T, Dict[str, Any]]:
+        Args:
+            response (aiohttp.ClientResponse): The response object.
+
+        Returns:
+            Dict[str, Any]: Parsed JSON data or an error dictionary.
+        """
+        try:
+            # Check for non-successful status codes first
+            response.raise_for_status() 
+            # Attempt to parse JSON
+            json_response = await response.json()
+            # Basic check if the API itself indicates failure (common pattern)
+            if isinstance(json_response, dict) and not json_response.get("success", True):
+                 error_msg = json_response.get("message", "API indicated failure without specific message.")
+                 logger.warning(f"API request successful (HTTP {response.status}) but API returned success=false: {error_msg}")
+                 # Include the error message in the response for upstream handling
+                 json_response["error"] = error_msg # Add error key for consistency
+
+            return json_response
+        except aiohttp.ClientResponseError as http_error:
+            # Handle HTTP errors (4xx, 5xx)
+            logger.error(f"HTTP error {http_error.status}: {http_error.message} for URL {response.url}")
+            # Try to get error details from response body if possible
+            try:
+                error_body = await response.text()
+                logger.error(f"Error response body: {error_body[:500]}") # Log beginning of body
+                # Attempt to parse as JSON to extract API specific error message
+                error_json = json.loads(error_body)
+                api_message = error_json.get("message", http_error.message)
+                return {"error": f"HTTP {http_error.status}: {api_message}", "status_code": http_error.status}
+            except Exception: # Fallback if body isn't JSON or other error
+                 return {"error": f"HTTP {http_error.status}: {http_error.message}", "status_code": http_error.status}
+        except json.JSONDecodeError:
+            # Handle cases where response is not valid JSON
+            logger.error(f"Failed to decode JSON response from {response.url}. Status: {response.status}")
+            return {"error": "Invalid JSON response from API", "status_code": response.status}
+        except Exception as e:
+            # Catch any other unexpected errors during parsing
+            logger.error(f"Unexpected error parsing response from {response.url}: {str(e)}")
+            return {"error": f"Failed to parse response: {str(e)}", "status_code": response.status}
+    
+    async def make_get_request(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Make an asynchronous GET request to the API endpoint.
-        
+
         Args:
-            endpoint (str): API endpoint to request.
-            response_model (Type[T], optional): Pydantic model to parse the response.
-            
+            endpoint (str): API endpoint to request (relative path).
+            params (Optional[Dict[str, Any]]): Dictionary of query parameters.
+
         Returns:
-            Union[T, Dict[str, Any]]: Parsed model instance or raw JSON response.
-            
+            Dict[str, Any]: raw JSON response, potentially with an 'error' key on failure.
+
         Raises:
             ClientError: If there's an HTTP client error.
             TimeoutError: If the request times out.
             Exception: For any other unexpected errors.
         """
-        url = f"https://{self.base_url}{endpoint}"
-        logger.info(f"Making API request to: {url}")
-        
+        url = self._get_url(endpoint)
+        # Log the request with parameters for better debugging
+        logger.info(f"Making GET API request to: {url} with params: {params}")
+
         try:
             async with aiohttp.ClientSession() as session:
-                safe_headers = self.headers.copy()
-                if 'x-rapidapi-key' in safe_headers:
-                    safe_headers['x-rapidapi-key'] = safe_headers['x-rapidapi-key'][:8] + '...'
-                logger.info(f"Request headers: {safe_headers}")
-                
-                async with session.get(url, headers=self.headers, timeout=rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT) as response:
-                    logger.info(f"API response status: {response.status}")
-                    
-                    if response.status != 200:
-                        error_text = await response.text()
-                        logger.error(f"API error response: {error_text[:200]}...")
-                        return {"error": f"Request failed with status {response.status}"}
-                    
-                    result = await response.json()
-                    logger.info(f"API response keys: {list(result.keys())}")
-
-                    # Auto-detect whether 'data' wrapping is needed
-                    if response_model and result:
-                        try:
-                            if 'data' in result and hasattr(response_model, '__fields__') and 'data' in response_model.__fields__:
-                                return response_model.model_validate(result)
-                            elif 'data' in result:
-                                return response_model.model_validate(result['data'])
-                            else:
-                                return response_model.model_validate(result)
-                        except Exception as parse_error:
-                            logger.error(f"Failed to parse response with model {response_model.__name__}: {str(parse_error)}")
-                            return result
-                    
-                    return result
+                # Pass the params dictionary directly to session.get
+                async with session.get(url, headers=self.headers, params=params, timeout=rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT) as response:
+                    # Reuse the existing response parsing logic
+                    return await self.parse_response(response)
 
         except aiohttp.ClientError as client_error:
-            logger.error(f"HTTP client error: {str(client_error)}")
+            # Log and return structured error
+            logger.error(f"HTTP client error during GET {url}: {str(client_error)}")
             return {"error": f"HTTP request failed: {str(client_error)}"}
         except asyncio.TimeoutError:
-            logger.error(f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds")
+            # Log and return structured error
+            logger.error(f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds for GET {url}")
             return {"error": f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds"}
         except Exception as e:
-            logger.error(f"Unexpected error in make_get_request: {str(e)}")
+            # Log and return structured error for unexpected issues
+            logger.error(f"Unexpected error in make_get_request for {url}: {str(e)}")
             return {"error": f"Request failed: {str(e)}"}
 
-    async def make_get_request_with_delay(self, endpoint: str, response_model: Type[T] = None, delay_seconds: int = None) -> Union[T, Dict[str, Any]]:
+    async def make_get_request_with_delay(self, endpoint: str, delay_seconds: int = None) -> Union[T, Dict[str, Any]]:
         """
         Make a GET request to the API with rate limiting delay.
         
@@ -151,151 +187,97 @@ class RapidAPIClient(Generic[T]):
         """
         # Apply delay before each request (use settings default if not specified)
         await asyncio.sleep(delay_seconds or rapid_api_settings.SCRAPER_SERVICE_DEFAULT_DELAY_SECONDS)
-        return await self.make_get_request(endpoint, response_model)
+        return await self.make_get_request(endpoint)
     
-    async def make_post_request(self, endpoint: str, payload: Dict[str, Any], response_model: Type[T] = None) -> Union[T, Dict[str, Any]]:
+    async def make_post_request(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
         Make an asynchronous POST request to the API endpoint.
-        
+
         Args:
             endpoint (str): API endpoint to request.
             payload (Dict[str, Any]): JSON payload to send.
-            response_model (Type[T], optional): Pydantic model to parse the response.
-            
+
         Returns:
-            Union[T, Dict[str, Any]]: Parsed model instance or raw JSON response.
-            
+            Dict[str, Any]: raw JSON response, potentially with an 'error' key on failure.
+
         Raises:
             ClientError: If there's an HTTP client error.
             TimeoutError: If the request times out.
             Exception: For any other unexpected errors.
         """
-        url = f"https://{self.base_url}{endpoint}"
+        url = self._get_url(endpoint)
         logger.info(f"Making POST API request to: {url}")
-        
+        # Avoid logging sensitive parts of payload if necessary in future
+        logger.debug(f"Request payload: {payload}")
+
         try:
             async with aiohttp.ClientSession() as session:
-                # Add content type header for POST requests
+                # Ensure Content-Type is set for JSON payload
                 headers = self.headers.copy()
                 headers['Content-Type'] = 'application/json'
-                
-                # Log headers (remove sensitive parts)
-                safe_headers = headers.copy()
-                if 'x-rapidapi-key' in safe_headers:
-                    safe_headers['x-rapidapi-key'] = safe_headers['x-rapidapi-key'][:8] + '...'
-                logger.info(f"Request headers: {safe_headers}")
-                logger.info(f"Request payload: {payload}")
-                
+
                 async with session.post(url, headers=headers, json=payload, timeout=rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT) as response:
-                    status = response.status
-                    logger.info(f"API response status: {status}")
-                    
-                    if status != 200:
-                        try:
-                            error_text = await response.text()
-                            logger.error(f"API error response: {error_text[:200]}...")
-                        except Exception as text_error:
-                            logger.error(f"Failed to read error response: {str(text_error)}")
-                        return {"error": f"Request failed with status {status}"}
-                    
-                    try:
-                        result = await response.json()
-                        if isinstance(result, dict):
-                            logger.info(f"API response keys: {list(result.keys())}")
-                            
-                        # Parse response using the provided model if specified
-                        if response_model and result:
-                            try:
-                                return response_model(**result)
-                            except Exception as parse_error:
-                                logger.error(f"Failed to parse response with model {response_model.__name__}: {str(parse_error)}")
-                                return result
-                        return result
-                    except Exception as json_error:
-                        text = await response.text()
-                        logger.error(f"Failed to parse JSON, first 200 chars: {text[:200]}...")
-                        return {"error": "Failed to parse JSON", "response": text[:500]}
+                     # Reuse the same response parsing logic
+                    return await self.parse_response(response)
+
         except aiohttp.ClientError as client_error:
-            logger.error(f"HTTP client error: {str(client_error)}")
+            # Log and return structured error
+            logger.error(f"HTTP client error during POST {url}: {str(client_error)}")
             return {"error": f"HTTP request failed: {str(client_error)}"}
         except asyncio.TimeoutError:
-            logger.error(f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds")
+            # Log and return structured error
+            logger.error(f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds for POST {url}")
             return {"error": f"Request timed out after {rapid_api_settings.SCRAPING_SERVICE_REQUEST_TIMEOUT} seconds"}
         except Exception as e:
-            logger.error(f"Unexpected error in make_post_request: {str(e)}")
+            # Log and return structured error
+            logger.error(f"Unexpected error in make_post_request for {url}: {str(e)}")
             return {"error": f"Request failed: {str(e)}"}
     
-    async def get_profile_data(self, request: ProfileRequest) -> ProfileResponse:
+    async def get_profile_data(self, request: Dict[str, Any]) -> ProfileResponse:
         """
         Get LinkedIn profile data.
         
         Args:
-            request (ProfileRequest): Request object containing the LinkedIn username.
+            request (Dict[str, Any]): Request object containing the LinkedIn username.
             
         Returns:
             ProfileResponse: Profile data response object.
             
         Example:
-            >>> request = ProfileRequest(username="john-doe")
+            >>> request = ProfileRequest(username="john-doe") # TODO: FIXME: this is not correct!
             >>> profile = await client.get_profile_data(request)
             >>> print(profile.firstName, profile.lastName)
         """
-        endpoint = f"{rapid_api_settings.ENDPOINTS['profile']}?username={request.username}"
-        return await self.make_get_request(endpoint, ProfileResponse)
-
-        
-    async def get_profile_post_comments(self, request: ProfileRequest) -> List[GetProfileCommentResponse]:
-        """
-        Fetch LinkedIn profile comments for a user.
-
-        Args:
-            request (ProfileRequest): Request with LinkedIn username
-
-        Returns:
-            List[GetProfileCommentResponse]: List of parsed comment models
-        """
-        endpoint = f"{rapid_api_settings.ENDPOINTS['profile_comments_made']}?username={request.username}"
-        raw_response = await self.make_get_request(endpoint, GetProfileCommentResponse)
-
-        # Ensure response is list
-        if not isinstance(raw_response, list):
-            raise ValueError(f"Expected list from API, got: {type(raw_response)} - {raw_response}")
-
-        return TypeAdapter(List[GetProfileCommentResponse]).validate_python(raw_response)
+       
+        endpoint = f"{rapid_api_settings.RAPID_API_ENDPOINTS['profile']}"
+        params = {"username": request['username']}
+        response = await self.make_get_request(endpoint, params=params)
+        if "data" in response:
+            response = response["data"]
+        # NOTE: this will propagate errors too in errors keys!
+        return ProfileResponse.model_construct(**response)
     
-    async def get_company_data(self, request: CompanyRequest) -> CompanyResponse:
+    
+    async def get_company_data(self, request: Dict[str, Any]) -> CompanyResponse:
         """
         Get LinkedIn company data.
         
         Args:
-            request (CompanyRequest): Request object containing the LinkedIn company username.
+            request (Dict[str, Any]): Request object containing the LinkedIn company username.
             
         Returns:
             CompanyResponse: Company data response object.
             
         Example:
-            >>> request = CompanyRequest(username="microsoft")
+            >>> request = CompanyRequest(username="microsoft") # TODO: FIXME: this is not correct!
             >>> company = await client.get_company_data(request)
             >>> print(company.data.name, company.data.followerCount)
         """
-        endpoint = f"{rapid_api_settings.ENDPOINTS['company_details']}?username={request.username}"
-        return await self.make_get_request(endpoint, CompanyResponse)
-    
-    @staticmethod
-    async def extract_urn(post_url: str) -> Optional[str]:
-        """
-        Extract the URN from a LinkedIn post URL.
-        
-        Args:
-            post_url (str): LinkedIn post URL.
-            
-        Returns:
-            Optional[str]: Extracted URN or None if not found.
-            
-        Example:
-            >>> post_url = "https://www.linkedin.com/posts/john-doe_activity-1234567890"
-            >>> urn = await RapidAPIClient.extract_urn(post_url)
-            >>> print(urn)
-            "urn:li:activity:1234567890"
-        """
-        return extract_urn_from_url(post_url) 
+        endpoint = f"{rapid_api_settings.RAPID_API_ENDPOINTS['company_details']}"
+        params = {"username": request['username']}
+        response_data = await self.make_get_request(endpoint, params=params)
+        if "data" in response_data:
+            response_data = response_data["data"]
+
+        # NOTE: this will propagate errors too in errors keys!
+        return CompanyResponse.model_construct(**response_data)
