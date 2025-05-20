@@ -74,7 +74,7 @@ from kiwi_client.workflows.llm_inputs.initial_brief_to_concept_to_final_brief im
 # LLM Configuration
 LLM_PROVIDER = "openai"
 GENERATION_MODEL = "gpt-4.1"
-LLM_TEMPERATURE = 1
+LLM_TEMPERATURE = 0.8
 LLM_MAX_TOKENS = 4000
 
 # Workflow Defaults

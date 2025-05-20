@@ -71,7 +71,9 @@ Output Structure:
   - What the change should be (e.g., more concise, more detailed, different tone).
   - How it aligns with the user’s style, if relevant (e.g., “User prefers confident and human tone – rephrase this line to feel more relatable.”)
 
----
+  ---
+  Do not make this interpretation too large. Briefly include things from user's understanding and your judgement.
+  ---
 
 Provided Context:
 
