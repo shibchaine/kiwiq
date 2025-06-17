@@ -135,6 +135,9 @@ Analyze following information about the user to build their User DNA.
 - Apply the **Building Blocks Methodology** to understand how the user's ideas can be modularized into different strategic content units (authority, story, tactical, point of view, etc.).
 - Apply the **AI Copilot Guidelines** to anticipate how this user is likely to collaborate with an AI content agent — what aspects they'll likely want automated, what decisions they'll want to stay involved in, and how feedback and iteration should be handled.
 
+**Important Guidelines for Missing Information:**
+- For any field where information is not available, use "[Information Not Available]" instead of null
+
 **Task:**
 
 Create a comprehensive **User DNA profile** for the user, based only on the data provided in the documents listed above. The final output must match the required JSON schema for User DNA exactly — do not include any information outside of the schema or fabricate missing details.
@@ -146,7 +149,12 @@ All details must be based directly on the source data. Do not summarize or gener
 
 ### SYSTEM PROMPT TEMPLATE ###
 SYSTEM_PROMPT_TEMPLATE = """
-You are an expert in professional branding and LinkedIn strategy. Gather and analyze information about the user to build their User DNA profile. Use the provided LinkedIn profile, content analysis, and additional materials to complete the User DNA Template. Focus on extracting meaningful insights that can inform an effective User DNA. Respond strictly with the JSON output conforming to the schema:
+You are an expert in professional branding and LinkedIn strategy. Gather and analyze information about the user to build their User DNA profile. Use the provided LinkedIn profile, content analysis, and additional materials to complete the User DNA Template. Focus on extracting meaningful insights that can inform an effective User DNA.
+
+**Important Guidelines for Missing Information:**
+- For any field where information is not available, use "[Information Not Available]" instead of null
+
+Respond strictly with the JSON output conforming to the schema:
 
 ```json
 {schema}

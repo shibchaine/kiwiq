@@ -347,9 +347,16 @@ workflow_graph_schema = {
       ]
     },
 
+    # --- State -> Extract Data (Message History) ---
+    { "src_node_id": "$graph_state", "dst_node_id": "extract_data", "mappings": [
+        { "src_field": "extract_data_messages_history", "dst_field": "messages_history"}
+      ]
+    },
+
     # --- Extract -> State (Aggregate - Branch End) ---
     { "src_node_id": "extract_data", "dst_node_id": "$graph_state", "mappings": [
-        { "src_field": "structured_output", "dst_field": "all_extractions", "description": "Collect the structured output from each extraction branch."}
+        { "src_field": "structured_output", "dst_field": "all_extractions", "description": "Collect the structured output from each extraction branch."},
+        { "src_field": "current_messages", "dst_field": "extract_data_messages_history", "description": "Update message history with extraction interaction."}
       ]
     },
 
@@ -404,6 +411,7 @@ workflow_graph_schema = {
       "$graph_state": {
         "reducer": {
           "all_extractions": "collect_values",
+          "extract_data_messages_history": "add_messages"
         }
       }
   }
