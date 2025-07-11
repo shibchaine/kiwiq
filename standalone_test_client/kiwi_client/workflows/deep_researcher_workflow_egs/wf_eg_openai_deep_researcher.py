@@ -21,7 +21,7 @@ from kiwi_client.schemas.workflow_constants import WorkflowRunStatus
 LLM_PROVIDER = "openai"
 LLM_MODEL = "o4-mini-deep-research"  # Deep research model
 LLM_TEMPERATURE = 0.7
-LLM_MAX_TOKENS = 4096
+LLM_MAX_TOKENS = 100000
 # LLM_MAX_TOOL_CALLS = 15  # Cost control for deep research models
 
 # Default prompts
@@ -262,7 +262,7 @@ async def main_test_deep_researcher_workflow():
         validate_output_func=validate_deep_research_output,
         stream_intermediate_results=True,
         poll_interval_sec=5,
-        timeout_sec=600  # 10 minutes timeout for research tasks
+        timeout_sec=1800  # 10 minutes timeout for research tasks
     )
 
     print(f"--- {test_name} Finished ---")

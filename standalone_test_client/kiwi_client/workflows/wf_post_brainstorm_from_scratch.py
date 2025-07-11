@@ -262,6 +262,7 @@ workflow_graph_schema = {
           }
       },
       # Reads: draft_for_review (mapped from generate_content.structured_output)
+      # Reads: change_summary (optional - from generate_change_summary when available)
       # Writes: approval_status, feedback_text
       # Outgoing edges
       #   - Sends: approval_status -> approval_status_from_hitl to route_on_approval
@@ -441,23 +442,23 @@ workflow_graph_schema = {
               "max_tokens": max_tokens,
             },
             "default_system_prompt": USER_FEEDBACK_SYSTEM_PROMPT, # Optional default if no system message in input
-            # "output_schema": { # Define the structured output for feedback directives
-            #     "dynamic_schema_spec": {
-            #         "schema_name": "FeedbackDirectives",
-            #         "fields": {
-            #             "feedback_type": { "type": "enum", "enum_values": ["rewrite_request", "unclear"], "required": True, "description": "Classification of the feedback intent." },
-            #             "summary": { "type": "str", "required": False, "description": "A concise summary of the feedback." },
-            #             "rewrite_instructions": { "type": "str", "required": False, "description": "Specific instructions extracted for the rewrite." }
-            #         }
-            #     }
-            # }
-            # Input prompt field name will be 'prompt_for_feedback_analysis'
+            "output_schema": { # Define structured output for both rewrite instructions and change summary
+                "dynamic_schema_spec": {
+                    "schema_name": "FeedbackAnalysis",
+                    "fields": {
+                        "rewrite_instructions": { "type": "str", "required": True, "description": "Specific instructions for rewriting the content." },
+                        "change_summary": { "type": "str", "required": True, "description": "Brief, user-friendly summary of what changes will be made (2-3 bullet points starting with 'Changes based on your feedback:')." }
+                    }
+                }
+            }
+            # Input prompt field name will be 'user_prompt'
             # Also expects 'messages_history' as input if available from $graph_state
         }
         # Reads: current_feedback_text, messages_history (from $graph_state)
-        # Writes: structured_output (directives)
+        # Writes: structured_output (containing rewrite_instructions and change_summary)
         # Outgoing edges
-        #   - Sends: structured_output -> rewrite_interpretation to `construct_rewrite_prompt`
+        #   - Sends: structured_output.rewrite_instructions -> rewrite_instructions to `construct_rewrite_prompt`
+        #   - Sends: structured_output.change_summary -> change_summary to $graph_state
     },
 
     # --- 10. Construct Rewrite Prompt ---
@@ -480,7 +481,7 @@ workflow_graph_schema = {
                 # "schema_definition": f"{LinkedInPostSchemaDefinition}" # Required (placeholder for actual schema JSON string or loaded value)
             },
             "construct_options": { # P1 Sourcing: Map variables to paths within node's input fields
-                "rewrite_instructions": "rewrite_instructions", # Look inside the mapped 'feedback_directives' input field
+                "rewrite_instructions": "feedback_analysis.rewrite_instructions", # Look inside the mapped 'feedback_analysis' input field
                 "current_feedback_text": "current_feedback_text", # Look inside the mapped 'feedback_directives' input field
                 "current_post_draft": "current_post_draft", # Look inside the mapped 'feedback_directives' input field
                 # NOTE: user_style, brief not required here probably since they wil be available from previous `message_history`!
@@ -495,6 +496,8 @@ workflow_graph_schema = {
       # Outgoing edges
       #   - Sends: rewrite_prompt -> to user_prompt in LLM Node
     },
+
+
 
     # --- 12. Output Node ---
     "output_node": {
@@ -616,7 +619,8 @@ workflow_graph_schema = {
     },
 
     { "src_node_id": "$graph_state", "dst_node_id": "capture_approval", "mappings": [
-        { "src_field": "paths_processed", "dst_field": "draft_paths_processed"}
+        { "src_field": "paths_processed", "dst_field": "draft_paths_processed"},
+        { "src_field": "feedback_analysis", "dst_field": "feedback_analysis", "description": "Pass complete feedback analysis to extract change summary within the node"}
     ]},
 
     # --- Approval and Routing ---
@@ -717,7 +721,14 @@ workflow_graph_schema = {
     },
     # Interpret Feedback -> Construct Rewrite Prompt: Send structured feedback interpretation
     { "src_node_id": "interpret_feedback", "dst_node_id": "construct_rewrite_prompt", "mappings": [
-        { "src_field": "text_content", "dst_field": "rewrite_instructions", "description": "Pass the structured analysis (summary, instructions) for constructing the rewrite prompt."}
+        { "src_field": "structured_output", "dst_field": "feedback_analysis", "description": "Pass the complete feedback analysis for accessing rewrite instructions."}
+      ]
+    },
+    
+    # Interpret Feedback -> State: Store the change summary for HITL display and update message history
+    { "src_node_id": "interpret_feedback", "dst_node_id": "$graph_state", "mappings": [
+        { "src_field": "structured_output", "dst_field": "feedback_analysis", "description": "Store the complete feedback analysis including change summary."},
+        { "src_field": "current_messages", "dst_field": "interpret_feedback_messages_history", "description": "Update message history with the feedback analysis interaction."}
       ]
     },
     # State -> Construct Rewrite Prompt: Provide necessary context
@@ -725,16 +736,12 @@ workflow_graph_schema = {
         { "src_field": "current_feedback_text", "dst_field": "current_feedback_text", 
           "description": "Pass feedback for prompt construction."},
         { "src_field": "current_post_draft", "dst_field": "current_post_draft",
-          "description": "Pass the current post draft for context."}
+          "description": "Pass the current post draft for context."},
+        { "src_field": "feedback_analysis", "dst_field": "feedback_analysis",
+          "description": "Pass the feedback analysis containing rewrite instructions."}
       ]
     },
-    # Interpret Feedback -> State: Update message history and metadata after analysis LLM call
-    { "src_node_id": "interpret_feedback", "dst_node_id": "$graph_state", "mappings": [
-        { "src_field": "current_messages", "dst_field": "interpret_feedback_messages_history", "description": "Update message history with the feedback analysis interaction."},
-        # { "src_field": "metadata", "dst_field": "feedback_generation_metadata", "description": "Update LLM metadata (overwrites previous if reducer is 'replace')."}
-      ]
-    },
-    # Construct Rewrite Prompt -> Generate Content: Send the new prompt for regeneration
+    # Construct Rewrite Prompt -> Generate Content: Send the rewrite prompt for regeneration (parallel with change summary)
     { "src_node_id": "construct_rewrite_prompt", "dst_node_id": "generate_content", "mappings": [
         { "src_field": "rewrite_prompt", "dst_field": "user_prompt", "description": "Pass the rewrite prompt back to the main LLM node to generate a revised post."}
       ]
@@ -748,6 +755,8 @@ workflow_graph_schema = {
         { "src_field": "passthrough_data", "dst_field": "passthrough_data", "description": "Pass the passthrough data of the draft."} # Assuming Store node outputs 'paths_processed'
       ]
     },
+
+
   ],
 
   # --- Define Start and End ---
