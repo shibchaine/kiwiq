@@ -50,6 +50,8 @@ workflow_graph_schema = {
             "node_id": "ai_scraper",
             "node_name": "ai_answer_engine_scraper",
             "node_config": {
+                # Return nested per-entity results in addition to flat query_results
+                "return_nested_entity_results": True,
                 # Query templates (can be overridden by input)
                 # NOTE: All entities in list_template_vars must have the same keys
                 # to ensure all template variables can be replaced
@@ -172,15 +174,14 @@ async def validate_ai_scraper_output(
     assert outputs is not None, "Validation Failed: Workflow returned no outputs."
     logger.info("Validating AI answer engine scraper workflow outputs...")
     
-    # Check for all expected output fields
+    # Check for all expected output fields (entity_results may be absent when flat mode)
     required_fields = [
         'job_id', 'status', 'total_queries_executed', 'successful_queries',
         'failed_queries', 'cached_results_used', 'provider_stats',
         'completed_at', 'mongodb_namespaces', 'documents_stored',
-        'query_results', 'entity_results', 'executed_queries',
-        'used_cached_results'
+        'query_results', 'executed_queries', 'used_cached_results'
     ]
-    
+
     for field in required_fields:
         assert field in outputs, f"Validation Failed: '{field}' key missing in outputs."
     
@@ -197,8 +198,8 @@ async def validate_ai_scraper_output(
     logger.info(f"   Cached results used: {outputs.get('cached_results_used')}")
     logger.info(f"   Documents stored: {outputs.get('documents_stored')}")
     
-    # Check entity results
-    entity_results = outputs.get('entity_results', {})
+    # Check entity results (present only when return_nested_entity_results=True)
+    entity_results = outputs.get('entity_results') or {}
     if entity_results:
         logger.info(f"   Entities processed: {len(entity_results)}")
         for entity_name, data in entity_results.items():
@@ -316,8 +317,8 @@ async def main_test_ai_scraper(
         if completed_at:
             print(f"\n⏱️ Completed at: {completed_at}")
         
-        # Show entity results
-        entity_results = final_run_outputs.get('entity_results', {})
+        # Show entity results (only when nested output enabled)
+        entity_results = final_run_outputs.get('entity_results') or {}
         if entity_results:
             print(f"\n📊 --- Entity Results Summary ---")
             for entity_name, data in entity_results.items():
@@ -338,21 +339,21 @@ async def main_test_ai_scraper(
                         print(f"    - {category}: {len(results)} results")
         
         # Show sample query results
+        # Always available in both flat and nested modes
         query_results = final_run_outputs.get('query_results', [])
         if query_results:
             print(f"\n📄 --- Sample Query Results ({len(query_results)} total) ---")
-            for i, result in enumerate(query_results[:7]):  # Show first 3
+            for i, result in enumerate(query_results[:7]):
                 print(f"\nResult {i+1}:")
                 print(f"  Query: {result.get('query', 'N/A')}")
                 print(f"  Provider: {result.get('provider', 'N/A')}")
-                success = result.get('success', False)
-                print(f"  Success: {'✅' if success else '❌'} {success}")
-                print(f"  Attempts: {result.get('attempts', 1)}")
-                print(f"  Duration: {result.get('duration_seconds', 0):.1f}s")
-                if result.get('response'):
-                    response = result['response']
-                    if isinstance(response, dict) and 'processed_data' in response:
-                        print(f"  Response preview: {str(response['processed_data'])[:200]}...")
+                # Flat items include markdown and links; detailed timing/attempts live in MongoDB full records
+                markdown = result.get('markdown')
+                if markdown:
+                    print(f"  Markdown: {str(markdown)[:200]}...")
+                links = result.get('links') or []
+                if links:
+                    print(f"  Links: {min(len(links), 3)} shown")
         
         # Show provider statistics summary
         provider_stats = final_run_outputs.get('provider_stats', {})
@@ -395,8 +396,8 @@ if __name__ == "__main__":
     # to ensure all queries can be properly constructed for each entity
     example1_entities = [
         {"entity_name": "OpenAI", "location": "San Francisco", "industry": "AI"},
-        {"entity_name": "Anthropic", "location": "San Francisco", "industry": "AI"},
-        {"entity_name": "Tesla", "location": "Palo Alto", "industry": "Automotive"}  # Added location
+        # {"entity_name": "Anthropic", "location": "San Francisco", "industry": "AI"},
+        # {"entity_name": "Tesla", "location": "Palo Alto", "industry": "Automotive"}  # Added location
     ]
     
     # Example 2: Custom query templates
@@ -420,7 +421,7 @@ if __name__ == "__main__":
     # For automated testing, run example 1
     kwargs = {
         "entities": example1_entities,
-        "use_cache": True,
+        "use_cache": False,
         "cache_lookback_days": 7
     }
     
@@ -431,18 +432,7 @@ if __name__ == "__main__":
     #     "custom_query_templates": example2_templates
     # }
     
-    # Handle async execution
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    
-    if loop and loop.is_running():
-        print("\nAsync event loop already running. Adding task...")
-        task = loop.create_task(main_test_ai_scraper(**kwargs))
-    else:
-        print("\nStarting new async event loop...")
-        asyncio.run(main_test_ai_scraper(**kwargs))
+    asyncio.run(main_test_ai_scraper(**kwargs))
     
     print("\n" + "-"*60)
     print("Run this script from the project root directory using:")
