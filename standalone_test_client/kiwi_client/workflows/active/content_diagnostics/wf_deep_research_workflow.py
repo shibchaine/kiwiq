@@ -70,7 +70,8 @@ LLM_PROVIDER = "openai"
 LLM_MODEL = "o4-mini-deep-research"  # Deep research model
 LLM_TEMPERATURE = 0.8
 LLM_MAX_TOKENS = 100000
-MAX_TOOL_CALLS = 60
+MAX_TOOL_CALLS_LINKEDIN = 25
+MAX_TOOL_CALLS_BLOG = 40
 STRUCTURED_OUTPUT_PROVIDER = "openai"
 STRUCTURED_OUTPUT_MODEL = "gpt-5"
 STRUCTURED_OUTPUT_MAX_TOKENS = 10000
@@ -159,49 +160,6 @@ workflow_graph_schema = {
             },
         },
         
-        # --- 4.a IfElse: decide combined vs single ---
-        "if_combined": {
-            "node_id": "if_combined",
-            "node_name": "if_else_condition",
-            "node_config": {
-                "tagged_conditions": [
-                    {
-                        "tag": "both_selected",
-                        "condition_groups": [
-                            {
-                                "conditions": [
-                                    {"field": "run_blog_analysis", "operator": "equals", "value": True},
-                                    {"field": "run_linkedin_exec", "operator": "equals", "value": True}
-                                ],
-                                "logical_operator": "and"
-                            }
-                        ],
-                        "group_logical_operator": "and"
-                    }
-                ],
-                "branch_logic_operator": "and"
-            }
-        },
-        
-        # --- 4. Router Node ---
-        "route_research_type": {
-            "node_id": "route_research_type",
-            "node_name": "router_node",
-            "node_config": {
-                "choices": [
-                    "construct_content_strategy_prompt",
-                    "construct_linkedin_prompt",
-                    "construct_combined_prompt",
-                ],
-                "allow_multiple": False,
-                "choices_with_conditions": [
-                    {"choice_id": "construct_combined_prompt", "input_path": "branch", "target_value": "true_branch"},
-                    {"choice_id": "construct_content_strategy_prompt", "input_path": "run_blog_analysis", "target_value": True},
-                    {"choice_id": "construct_linkedin_prompt", "input_path": "run_linkedin_exec", "target_value": True}
-                ],
-            },
-        },
-        
         # --- 5. Prompt Constructors for Different Research Types ---
         "construct_content_strategy_prompt": {
             "node_id": "construct_content_strategy_prompt",
@@ -260,142 +218,6 @@ workflow_graph_schema = {
                 }
             }
         },
-        
-        "construct_combined_prompt": {
-            "node_id": "construct_combined_prompt",
-            "node_name": "prompt_constructor",
-            "enable_node_fan_in": True,
-            "node_config": {
-                "prompt_templates": {
-                    "user_prompt": {
-                        "id": "user_prompt",
-                        "template": USER_PROMPT_TEMPLATE_FOR_COMBINED_DEEP_RESEARCH,
-                        "variables": {
-                            "company_info": None,
-                            "linkedin_user_profile": None,
-                            "linkedin_scraped_profile": None
-                        },
-                        "construct_options": {
-                            "company_info": "company_data",
-                            "linkedin_user_profile": "linkedin_user_profile",
-                            "linkedin_scraped_profile": "linkedin_scraped_profile"
-                        }
-                    },
-                    "system_prompt": {
-                        "id": "system_prompt",
-                        "template": SYSTEM_PROMPT_TEMPLATE_FOR_COMBINED_DEEP_RESEARCH,
-                        "variables": {
-                            "schema": json.dumps(GENERATION_SCHEMA_FOR_COMBINED_DEEP_RESEARCH, indent=2),
-                            "current_datetime": "$current_date",
-                        },
-                        "construct_options": {}
-                    }
-                }
-            }
-        },
-        
-        "construct_blog_structured_prompt": {
-            "node_id": "construct_blog_structured_prompt",
-            "node_name": "prompt_constructor",
-            "enable_node_fan_in": True,
-            "node_config": {
-                "prompt_templates": {
-                    "user_prompt": {
-                        "id": "user_prompt",
-                        "template": USER_PROMPT_TEMPLATE_FOR_BLOG_STRATEGY_EXTRACTION,
-                        "variables": {
-                            "company_info": None,
-                            "combined_text": None
-                        },
-                        "construct_options": {
-                            "company_info": "company_data",
-                            "combined_text": "combined_text"
-                        }
-                    },
-                    "system_prompt": {
-                        "id": "system_prompt",
-                        "template": SYSTEM_PROMPT_TEMPLATE_FOR_BLOG_STRATEGY_EXTRACTION,
-                        "construct_options": {},
-                        "variables": {
-                            "current_datetime": "$current_date",
-                            "schema": json.dumps(GENERATION_SCHEMA_FOR_DEEP_RESEARCH_BLOG_CONTENT_STRATEGY, indent=2)
-                        }
-                    }
-                }
-            }
-        },
-
-        "construct_linkedin_structured_prompt": {
-            "node_id": "construct_linkedin_structured_prompt",
-            "node_name": "prompt_constructor",
-            "enable_node_fan_in": True,
-            "node_config": {
-                "prompt_templates": {
-                    "user_prompt": {
-                        "id": "user_prompt",
-                        "template": USER_PROMPT_TEMPLATE_FOR_LINKEDIN_EXTRACTION,
-                        "variables": {
-                            "linkedin_user_profile": None,
-                            "combined_text": None
-                        },
-                        "construct_options": {
-                            "linkedin_user_profile": "linkedin_user_profile",
-                            "combined_text": "combined_text"
-                        }
-                    },
-                    "system_prompt": {
-                        "id": "system_prompt",
-                        "template": SYSTEM_PROMPT_TEMPLATE_FOR_LINKEDIN_EXTRACTION,
-                        "construct_options": {},
-                        "variables": {
-                            "current_datetime": "$current_date",
-                            "schema": json.dumps(SCHEMA_TEMPLATE_FOR_LINKEDIN_RESEARCH, indent=2)
-                        }
-                    }
-                }
-            }
-        },
- 
-        "structured_blog_report": {
-            "node_id": "structured_blog_report",
-            "node_name": "llm",
-            "node_config": {
-                "llm_config": {
-                    "model_spec": {
-                        "provider": STRUCTURED_OUTPUT_PROVIDER,
-                        "model": STRUCTURED_OUTPUT_MODEL
-                    },
-                    "temperature": 0.6,
-                    "max_tokens": STRUCTURED_OUTPUT_MAX_TOKENS,
-                    "verbosity": "medium",
-                    "reasoning_effort_class": "high"
-                },
-                "output_schema": {
-                    "schema_definition": GENERATION_SCHEMA_FOR_DEEP_RESEARCH_BLOG_CONTENT_STRATEGY,
-                    "convert_loaded_schema_to_pydantic": False
-                }
-            }
-        },
-        "structured_linkedin_report": {
-            "node_id": "structured_linkedin_report",
-            "node_name": "llm",
-            "node_config": {
-                "llm_config": {
-                    "model_spec": {
-                        "provider": STRUCTURED_OUTPUT_PROVIDER,
-                        "model": STRUCTURED_OUTPUT_MODEL
-                    },
-                    "temperature": 0.6,
-                    "max_tokens": STRUCTURED_OUTPUT_MAX_TOKENS,
-                    "verbosity": "medium",
-                    "reasoning_effort_class": "high"
-                },
-                "output_schema": {
-                    "schema_definition": SCHEMA_TEMPLATE_FOR_LINKEDIN_RESEARCH,
-                    "convert_loaded_schema_to_pydantic": False
-                }
-            }
-        },
 
         # --- 7. Deep Research LLM Nodes for different research types ---
         "deep_researcher_content_strategy": {
@@ -408,7 +230,7 @@ workflow_graph_schema = {
                         "model": LLM_MODEL
                     },
                     "temperature": LLM_TEMPERATURE,
-                    "max_tool_calls": MAX_TOOL_CALLS,
+                    "max_tool_calls": MAX_TOOL_CALLS_BLOG,
                     "max_tokens": LLM_MAX_TOKENS,
                 },
                 "output_schema": {
@@ -437,37 +259,10 @@ workflow_graph_schema = {
                     },
                     "temperature": LLM_TEMPERATURE,
                     "max_tokens": LLM_MAX_TOKENS,
-                    "max_tool_calls": MAX_TOOL_CALLS,
+                    "max_tool_calls": MAX_TOOL_CALLS_LINKEDIN,
                 },
                 "output_schema": {
                 },
-                "tool_calling_config": {
-                    "enable_tool_calling": True,
-                    "parallel_tool_calls": True
-                },
-                "tools": [
-                    {
-                        "tool_name": "web_search_preview",
-                        "is_provider_inbuilt_tool": True,
-                    }
-                ]
-            }
-        },
-        
-        "deep_researcher_combined": {
-            "node_id": "deep_researcher_combined",
-            "node_name": "llm",
-            "node_config": {
-                "llm_config": {
-                    "model_spec": {
-                        "provider": LLM_PROVIDER, 
-                        "model": LLM_MODEL
-                    },
-                    "temperature": LLM_TEMPERATURE,
-                    "max_tokens": LLM_MAX_TOKENS,
-                    "max_tool_calls": MAX_TOOL_CALLS,
-                },
-                "output_schema": {},
                 "tool_calling_config": {
                     "enable_tool_calling": True,
                     "parallel_tool_calls": True
@@ -570,27 +365,8 @@ workflow_graph_schema = {
             {"src_field": "linkedin_scraped_profile", "dst_field": "linkedin_scraped_profile"}
         ]},
         
-        {"src_node_id": "input_node", "dst_node_id": "if_combined"},
-        # State -> Router
-        {"src_node_id": "$graph_state", "dst_node_id": "if_combined", "mappings": [
-            {"src_field": "run_blog_analysis", "dst_field": "run_blog_analysis"},
-            {"src_field": "run_linkedin_exec", "dst_field": "run_linkedin_exec"}
-        ]},
-        {"src_node_id": "if_combined", "dst_node_id": "route_research_type", "mappings": [
-            {"src_field": "branch", "dst_field": "branch"}
-        ]},
-        {"src_node_id": "$graph_state", "dst_node_id": "route_research_type", "mappings": [
-            {"src_field": "run_blog_analysis", "dst_field": "run_blog_analysis"},
-            {"src_field": "run_linkedin_exec", "dst_field": "run_linkedin_exec"}
-        ]},
-
-        # Router -> Prompt constructors (control flow)
-        {"src_node_id": "route_research_type", "dst_node_id": "construct_content_strategy_prompt"},
-        {"src_node_id": "route_research_type", "dst_node_id": "construct_linkedin_prompt"},
-        {"src_node_id": "route_research_type", "dst_node_id": "construct_combined_prompt"},
-        
         # --- Content Strategy Path ---
-        {"src_node_id": "$graph_state", "dst_node_id": "construct_content_strategy_prompt", "mappings": [
+        {"src_node_id": "load_company_data", "dst_node_id": "construct_content_strategy_prompt", "mappings": [
             {"src_field": "company_data", "dst_field": "company_data"}
         ]},
         {"src_node_id": "construct_content_strategy_prompt", "dst_node_id": "deep_researcher_content_strategy", "mappings": [
@@ -602,7 +378,7 @@ workflow_graph_schema = {
         ]},
         
         # --- LinkedIn Path ---
-        {"src_node_id": "$graph_state", "dst_node_id": "construct_linkedin_prompt", "mappings": [
+        {"src_node_id": "load_linkedin_data", "dst_node_id": "construct_linkedin_prompt", "mappings": [
             {"src_field": "linkedin_user_profile", "dst_field": "linkedin_user_profile"},
             {"src_field": "linkedin_scraped_profile", "dst_field": "linkedin_scraped_profile"}
         ]},
@@ -614,53 +390,9 @@ workflow_graph_schema = {
             {"src_field": "text_content", "dst_field": "linkedin_report"}
         ]},
         
-        # --- Combined Path ---
-        {"src_node_id": "$graph_state", "dst_node_id": "construct_combined_prompt", "mappings": [
-            {"src_field": "company_data", "dst_field": "company_data"},
-            {"src_field": "linkedin_user_profile", "dst_field": "linkedin_user_profile"},
-            {"src_field": "linkedin_scraped_profile", "dst_field": "linkedin_scraped_profile"}
-        ]},
-        {"src_node_id": "construct_combined_prompt", "dst_node_id": "deep_researcher_combined", "mappings": [
-            {"src_field": "user_prompt", "dst_field": "user_prompt"},
-            {"src_field": "system_prompt", "dst_field": "system_prompt"}
-        ]},
-        {"src_node_id": "deep_researcher_combined", "dst_node_id": "construct_blog_structured_prompt", "mappings": [
-            {"src_field": "text_content", "dst_field": "combined_text"}
-        ]},
-        {"src_node_id": "deep_researcher_combined", "dst_node_id": "construct_linkedin_structured_prompt", "mappings": [
-            {"src_field": "text_content", "dst_field": "combined_text"}
-        ]},
-        
-        # Blog structured extraction
-        {"src_node_id": "$graph_state", "dst_node_id": "construct_blog_structured_prompt", "mappings": [
-            {"src_field": "company_data", "dst_field": "company_data"}
-        ]},
-        {"src_node_id": "construct_blog_structured_prompt", "dst_node_id": "structured_blog_report", "mappings": [
-            {"src_field": "user_prompt", "dst_field": "user_prompt"},
-            {"src_field": "system_prompt", "dst_field": "system_prompt"}
-        ]},
-
-        # LinkedIn structured extraction
-        {"src_node_id": "$graph_state", "dst_node_id": "construct_linkedin_structured_prompt", "mappings": [
-            {"src_field": "linkedin_user_profile", "dst_field": "linkedin_user_profile"}
-        ]},
-        {"src_node_id": "construct_linkedin_structured_prompt", "dst_node_id": "structured_linkedin_report", "mappings": [
-            {"src_field": "user_prompt", "dst_field": "user_prompt"},
-            {"src_field": "system_prompt", "dst_field": "system_prompt"}
-        ]},
-        
-        # Combined -> State (store full output)
-        {"src_node_id": "structured_blog_report", "dst_node_id": "store_blog_research", "mappings": [
-            {"src_field": "structured_output", "dst_field": "content_strategy_report"}
-        ]},
-
         # State -> Store nodes (for namespace fields)
         {"src_node_id": "$graph_state", "dst_node_id": "store_blog_research", "mappings": [
             {"src_field": "company_name", "dst_field": "company_name"}
-        ]},
-
-        {"src_node_id": "structured_linkedin_report", "dst_node_id": "store_linkedin_research", "mappings": [
-            {"src_field": "structured_output", "dst_field": "linkedin_report"}
         ]},
 
         {"src_node_id": "$graph_state", "dst_node_id": "store_linkedin_research", "mappings": [

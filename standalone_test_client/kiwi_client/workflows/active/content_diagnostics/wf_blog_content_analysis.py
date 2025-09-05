@@ -140,13 +140,13 @@ workflow_graph_schema = {
                     "max_urls_per_domain": {
                         "type": "int",
                         "required": False,
-                        "default": 250,
+                        "default": 10,
                         "description": "Maximum URLs to discover per domain"
                     },
                     "max_processed_urls_per_domain": {
                         "type": "int",
                         "required": False,
-                        "default": 200,
+                        "default": 10,
                         "description": "Maximum URLs to actually scrape per domain"
                     },
                     "max_crawl_depth": {
@@ -172,6 +172,18 @@ workflow_graph_schema = {
                         "required": False,
                         "default": False,
                         "description": "Store data as organization-shared (vs user-specific)"
+                    },
+                    "include_only_paths": {
+                        "type": "list",
+                        "items_type": "str",
+                        "required": False,
+                        "description": "Optional list of paths to include in the analysis"
+                    },
+                    "exclude_paths": {
+                        "type": "list",
+                        "items_type": "str",
+                        "required": False,
+                        "description": "Optional list of paths to exclude from the analysis"
                     }
                 }
             }
@@ -772,7 +784,9 @@ workflow_graph_schema = {
             {"src_field": "max_crawl_depth", "dst_field": "max_crawl_depth"},
             {"src_field": "use_cached_scraping_results", "dst_field": "use_cached_scraping_results"},
             {"src_field": "cache_lookback_period_days", "dst_field": "cache_lookback_period_days"},
-            {"src_field": "is_shared", "dst_field": "is_shared"}
+            {"src_field": "is_shared", "dst_field": "is_shared"},
+            {"src_field": "include_only_paths", "dst_field": "include_only_paths"},
+            {"src_field": "exclude_paths", "dst_field": "exclude_paths"}
         ]},
         
         # Store posts in state for later joins
@@ -824,10 +838,6 @@ workflow_graph_schema = {
         {"src_node_id": "run_portfolio_batch_analysis", "dst_node_id": "$graph_state", "mappings": [
             {"src_field": "structured_output", "dst_field": "all_portfolio_batch_reports"}
         ]},
-        # {"src_node_id": "run_portfolio_batch_analysis", "dst_node_id": "merge_portfolio_batch_reports", "mappings": []},
-        # {"src_node_id": "$graph_state", "dst_node_id": "merge_portfolio_batch_reports", "mappings": [
-        #     {"src_field": "all_portfolio_batch_reports", "dst_field": "all_portfolio_batch_reports"}
-        # ]},
 
         
         {"src_node_id": "run_portfolio_batch_analysis", "dst_node_id": "construct_final_synthesis_prompt", "mappings": [
@@ -973,20 +983,9 @@ logger = logging.getLogger(__name__)
 
 # Example Input
 TEST_INPUTS = {
-    "company_name": "test_company",
-    # "funnel_stages_input": [
-    #     {"stage_id": "awareness", "stage_name": "Awareness", "stage_description": "Top of funnel - building brand awareness"},
-    #     {"stage_id": "consideration", "stage_name": "Consideration", "stage_description": "Middle of funnel - evaluating solutions"},
-    #     {"stage_id": "purchase", "stage_name": "Purchase", "stage_description": "Bottom of funnel - ready to buy"},
-    #     {"stage_id": "retention", "stage_name": "Retention", "stage_description": "Post-purchase - customer success"}
-    # ],
-    "start_urls": "https://www.entelligence.ai/",
-    # "allowed_domains": ["prefect.io"],  # optional
-    # "max_processed_urls_per_domain": 10,
-    # "max_crawl_depth": 2,
-    # "use_cached_scraping_results": True,
-    # "cache_lookback_period_days": 7,
-    # "is_shared": False
+    "company_name": "lamatic",
+    "start_urls": "https://blog.lamatic.ai",
+    "exclude_paths": ["/announcements/*", "/resources/*", "/product-updates/*", "/about-2/*"]
 }
 
 async def validate_output(outputs: Optional[Dict[str, Any]]) -> bool:

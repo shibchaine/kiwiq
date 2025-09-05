@@ -492,10 +492,10 @@ class CompetitiveIntelligence(BaseModel):
     market_share: Optional[float] = Field(description="Market share percentage if known")
     growth_rate: Optional[float] = Field(description="YoY growth rate if available")
     
-    core_offerings: List[Dict[str, str]] = Field(
+    core_offerings: List[str] = Field(
         description="Products/services with features and evidence"
     )
-    value_propositions: List[Dict[str, str]] = Field(
+    value_propositions: List[str] = Field(
         description="Unique value props with supporting evidence"
     )
     target_segments: List[str] = Field(description="Primary customer segments")

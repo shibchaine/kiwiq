@@ -172,33 +172,102 @@ workflow_graph_schema = {
                         "items_type": "str",
                         "required": False,
                         "description": "Start URLs for blog crawling (required if blog analysis is enabled)"
+                    },
+                    "allowed_domains": {
+                        "type": "list",
+                        "items_type": "str",
+                        "required": False,
+                        "description": "Optional list of allowed domains; derived from start_urls if omitted"
+                    },
+                    "max_urls_per_domain": {
+                        "type": "int",
+                        "required": False,
+                        "default": 250,
+                        "description": "Maximum URLs to discover per domain"
+                    },
+                    "max_processed_urls_per_domain": {
+                        "type": "int",
+                        "required": False,
+                        "default": 200,
+                        "description": "Maximum URLs to actually scrape per domain"
+                    },
+                    "max_crawl_depth": {
+                        "type": "int",
+                        "required": False,
+                        "default": 3,
+                        "description": "How deep to follow links from start URLs"
+                    },
+                    "use_cached_scraping_results": {
+                        "type": "bool",
+                        "required": False,
+                        "default": True,
+                        "description": "Whether to use cached results if available"
+                    },
+                    "cache_lookback_period_days": {
+                        "type": "int",
+                        "required": False,
+                        "default": 7,
+                        "description": "How many days back to look for cached results"
+                    },
+                    "is_shared": {
+                        "type": "bool",
+                        "required": False,
+                        "default": False,
+                        "description": "Store data as organization-shared (vs user-specific)"
+                    },
+                    "include_only_paths": {
+                        "type": "list",
+                        "items_type": "str",
+                        "required": False,
+                        "description": "Optional list of paths to include in the analysis"
                     }
                 }
             }
         },
         
-        "linkedin_router": {
-            "node_id": "linkedin_router",
+        "data_collection_router": {
+            "node_id": "data_collection_router",
             "node_name": "router_node",
             "node_config": {
                 "choices": [
                     "run_linkedin_scraping",
+                    "run_blog_crawler",
                     "initial_router"
                 ],
                 "allow_multiple": True,
-                "default_choice": None,
+                "default_choice": "initial_router",
                 "choices_with_conditions": [
                     {"choice_id": "run_linkedin_scraping", "input_path": "run_linkedin_exec", "target_value": True},
-                    {"choice_id": "initial_router", "input_path": "run_linkedin_exec", "target_value": False}
+                    {"choice_id": "run_blog_crawler", "input_path": "run_blog_analysis", "target_value": True},
                 ]
             }
         },
 
+        # --- 2a. Run LinkedIn Scraping Workflow ---
+        "run_linkedin_scraping": {
+            "node_id": "run_linkedin_scraping",
+            "node_name": "workflow_runner",
+            "node_config": {
+                "workflow_name": LINKEDIN_SCRAPING_WORKFLOW_NAME,
+                "timeout_seconds": SCRAPING_TIMEOUT,
+                "enable_workflow_cache": CACHE_ENABLED
+                }
+        },
 
-        # --- 2. Initial Router - Routes to appropriate workflow groups ---
+        # --- 2b. Blog Crawler Node ---
+        "run_blog_crawler": {
+            "node_id": "run_blog_crawler",
+            "node_name": "crawler_scraper",
+            "node_config": {
+                # Using defaults; blog classification is enabled by default
+            }
+        },
+
+        # --- 3. Initial Router - Routes to appropriate workflow groups ---
         "initial_router": {
             "node_id": "initial_router",
             "node_name": "router_node",
+            "defer_node": True,
             "node_config": {
                 "choices": [
                     "run_blog_content_analysis",
@@ -275,17 +344,6 @@ workflow_graph_schema = {
                 "check_error_free_logs": False,
                 "enable_workflow_cache": CACHE_ENABLED
             }
-        },
-
-        # --- 7. Run LinkedIn Scraping Workflow ---
-        "run_linkedin_scraping": {
-            "node_id": "run_linkedin_scraping",
-            "node_name": "workflow_runner",
-            "node_config": {
-                "workflow_name": LINKEDIN_SCRAPING_WORKFLOW_NAME,
-                "timeout_seconds": SCRAPING_TIMEOUT,
-                "enable_workflow_cache": CACHE_ENABLED
-                }
         },
 
         # --- 8. Run LinkedIn Content Analysis Workflow ---
@@ -1209,28 +1267,44 @@ workflow_graph_schema = {
                 {"src_field": "run_blog_analysis", "dst_field": "run_blog_analysis"},
                 {"src_field": "linkedin_profile_url", "dst_field": "linkedin_profile_url"},
                 {"src_field": "company_url", "dst_field": "company_url"},
-                {"src_field": "blog_start_urls", "dst_field": "blog_start_urls"}
+                {"src_field": "blog_start_urls", "dst_field": "blog_start_urls"},
+                {"src_field": "allowed_domains", "dst_field": "allowed_domains"},
+                {"src_field": "max_urls_per_domain", "dst_field": "max_urls_per_domain"},
+                {"src_field": "max_processed_urls_per_domain", "dst_field": "max_processed_urls_per_domain"},
+                {"src_field": "max_crawl_depth", "dst_field": "max_crawl_depth"},
+                {"src_field": "use_cached_scraping_results", "dst_field": "use_cached_scraping_results"},
+                {"src_field": "cache_lookback_period_days", "dst_field": "cache_lookback_period_days"},
+                {"src_field": "is_shared", "dst_field": "is_shared"},
+                {"src_field": "include_only_paths", "dst_field": "include_only_paths"}
             ]
         },
 
         {
             "src_node_id": "input_node",
-            "dst_node_id": "linkedin_router",
+            "dst_node_id": "data_collection_router",
             "mappings": [
-                {"src_field": "run_linkedin_exec", "dst_field": "run_linkedin_exec"}
+                {"src_field": "run_linkedin_exec", "dst_field": "run_linkedin_exec"},
+                {"src_field": "run_blog_analysis", "dst_field": "run_blog_analysis"}
             ]
         },
 
         {
-            "src_node_id": "linkedin_router",
+            "src_node_id": "data_collection_router",
+            "dst_node_id": "run_linkedin_scraping",
+            "mappings": []
+        },
+
+        {
+            "src_node_id": "data_collection_router",
+            "dst_node_id": "run_blog_crawler",
+            "mappings": []
+        },
+
+        {
+            "src_node_id": "data_collection_router",
             "dst_node_id": "initial_router",
             "mappings": []
         },
-        {
-            "src_node_id": "linkedin_router",
-            "dst_node_id": "run_linkedin_scraping",
-            "mappings": []
-                },
 
         {
             "src_node_id": "$graph_state",
@@ -1241,12 +1315,44 @@ workflow_graph_schema = {
             ]
         },
 
-        # Input -> Initial Router
+        {
+            "src_node_id": "$graph_state",
+            "dst_node_id": "run_blog_crawler",
+            "mappings": [
+                {"src_field": "blog_start_urls", "dst_field": "start_urls"},
+                {"src_field": "allowed_domains", "dst_field": "allowed_domains"},
+                {"src_field": "max_urls_per_domain", "dst_field": "max_urls_per_domain"},
+                {"src_field": "max_processed_urls_per_domain", "dst_field": "max_processed_urls_per_domain"},
+                {"src_field": "max_crawl_depth", "dst_field": "max_crawl_depth"},
+                {"src_field": "use_cached_scraping_results", "dst_field": "use_cached_scraping_results"},
+                {"src_field": "cache_lookback_period_days", "dst_field": "cache_lookback_period_days"},
+                {"src_field": "is_shared", "dst_field": "is_shared"},
+                {"src_field": "include_only_paths", "dst_field": "include_only_paths"}
+            ]
+        },
+
+        # # Store blog crawler results in graph state
+        # {
+        #     "src_node_id": "run_blog_crawler",
+        #     "dst_node_id": "$graph_state",
+        #     "mappings": [
+        #         {"src_field": "scraped_data", "dst_field": "blog_scraped_data"},
+        #         {"src_field": "technical_seo_summary", "dst_field": "blog_technical_seo_summary"},
+        #         {"src_field": "robots_analysis", "dst_field": "blog_robots_analysis"}
+        #     ]
+        # },
+
+        # Scraping nodes -> Initial Router (for defer_node synchronization)
         {
             "src_node_id": "run_linkedin_scraping",
             "dst_node_id": "initial_router",
-            "mappings": [
-            ]
+            "mappings": []
+        },
+
+        {
+            "src_node_id": "run_blog_crawler",
+            "dst_node_id": "initial_router",
+            "mappings": []
         },
 
         {
@@ -1290,7 +1396,15 @@ workflow_graph_schema = {
             "dst_node_id": "run_blog_content_analysis",
             "mappings": [
                 {"src_field": "company_name", "dst_field": "company_name"},
-                {"src_field": "blog_start_urls", "dst_field": "start_urls"}
+                {"src_field": "blog_start_urls", "dst_field": "start_urls"},
+                {"src_field": "allowed_domains", "dst_field": "allowed_domains"},
+                {"src_field": "max_urls_per_domain", "dst_field": "max_urls_per_domain"},
+                {"src_field": "max_processed_urls_per_domain", "dst_field": "max_processed_urls_per_domain"},
+                {"src_field": "max_crawl_depth", "dst_field": "max_crawl_depth"},
+                {"src_field": "use_cached_scraping_results", "dst_field": "use_cached_scraping_results"},
+                {"src_field": "cache_lookback_period_days", "dst_field": "cache_lookback_period_days"},
+                {"src_field": "is_shared", "dst_field": "is_shared"},
+                {"src_field": "include_only_paths", "dst_field": "include_only_paths"}
             ]
         },
 
@@ -2155,7 +2269,10 @@ workflow_graph_schema = {
                 "technical_seo_doc": "replace",
                 "classified_posts_doc": "replace",
                 "company_context_doc": "replace",
-                "competitor_content_docs": "replace"
+                "competitor_content_docs": "replace",
+                "blog_scraped_data": "replace",
+                "blog_technical_seo_summary": "replace",
+                "blog_robots_analysis": "replace"
             }
         }
     },
@@ -2263,13 +2380,13 @@ async def main_test_orchestrator():
     """
     # --- Test Inputs ---
     TEST_INPUTS = {
-        "entity_username": "hungweiwu",  # LinkedIn username
-        "company_name": "momentic",  # Company name for analysis
-        "run_linkedin_exec": True,  # Execute LinkedIn workflows
-        "run_blog_analysis": True,  # Skip company workflows for now
-        "linkedin_profile_url": "https://www.linkedin.com/in/hungweiwu/",  # LinkedIn URL
-        "company_url": "https://momentic.ai",  # Company website URL (optional)
-        "blog_start_urls": ["https://momentic.ai"] # Example blog start URL
+        "entity_username": "chuckwhiteman",
+    "company_name": "lamatic",
+    "run_linkedin_exec": True,
+    "run_blog_analysis": True,
+    "linkedin_profile_url": "https://www.linkedin.com/in/chuckwhiteman/",
+    "company_url": "https://blog.lamatic.ai",
+        "blog_start_urls": ["https://blog.lamatic.ai"] # Example blog start URL
     }
     
     test_name = "Content Orchestrator Workflow Test"

@@ -3,7 +3,7 @@ LLM inputs for blog content analysis workflow including schemas and prompt templ
 """
 
 from enum import Enum
-from typing import Dict, List, Any, Optional
+from typing import List, Any, Optional
 from pydantic import BaseModel, Field
 
 # --- Enums for Classification ---

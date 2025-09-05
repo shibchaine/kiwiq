@@ -70,7 +70,7 @@ from kiwi_client.workflows.active.content_studio.llm_inputs.blog_brief_to_blog i
 # LLM_PROVIDER = "openai"  # anthropic    openai
 # LLM_MODEL = "gpt-5"  # o4-mini   gpt-4.1    claude-sonnet-4-20250514
 TEMPERATURE = 0.7
-MAX_TOKENS = 10000
+MAX_TOKENS = 20000
 MAX_TOOL_CALLS = 15  # Maximum total tool calls allowed
 MAX_LLM_ITERATIONS = 10  # Maximum LLM loop iterations
 
@@ -78,7 +78,7 @@ MAX_LLM_ITERATIONS = 10  # Maximum LLM loop iterations
 TOOLCALL_LLM_PROVIDER = "openai"
 TOOLCALL_LLM_MODEL = "gpt-5"
 DEFAULT_LLM_PROVIDER = "openai"
-DEFAULT_LLM_MODEL = "gpt-5"
+DEFAULT_LLM_MODEL = "gpt-4.1"
 
 
 # Workflow JSON structure
@@ -198,16 +198,6 @@ workflow_graph_schema = {
                         "tool_name": "search_documents",
                         "is_provider_inbuilt_tool": False,
                         "provider_inbuilt_user_config": {}
-                    },
-                    {
-                        "tool_name": "view_documents",
-                        "is_provider_inbuilt_tool": False,
-                        "provider_inbuilt_user_config": {}
-                    },
-                    {
-                        "tool_name": "list_documents",
-                        "is_provider_inbuilt_tool": False,
-                        "provider_inbuilt_user_config": {}
                     }
                 ],
                 "output_schema": {
@@ -309,20 +299,21 @@ workflow_graph_schema = {
                         "variables": {
                             "blog_brief": None,
                             "knowledge_context": None,
-                            "seo_best_practices": None,
-                            "company_guidelines": None,
                         },
                         "construct_options": {
                             "blog_brief": "blog_brief",
                             "knowledge_context": "knowledge_context",
-                            "seo_best_practices": "seo_best_practices",
-                            "company_guidelines": "company_guidelines",
                         }
                     },
                     "content_generation_system_prompt": {
                         "id": "content_generation_system_prompt",
                         "template": CONTENT_GENERATION_SYSTEM_PROMPT,
-                        "variables": {}
+                        "variables": {
+                            "seo_best_practices": None,
+                        },
+                        "construct_options": {
+                            "seo_best_practices": "seo_best_practices",
+                        }
                     }
                 }
             }
@@ -493,12 +484,26 @@ workflow_graph_schema = {
             }
         },
         
+        # 8b. Delete Draft on Cancel
+        "delete_draft_on_cancel": {
+            "node_id": "delete_draft_on_cancel",
+            "node_name": "delete_customer_data",
+            "node_config": {
+                "search_params": {
+                    "input_namespace_field": "company_name",
+                    "input_namespace_field_pattern": BLOG_POST_NAMESPACE_TEMPLATE,
+                    "input_docname_field": "post_uuid",
+                    "input_docname_field_pattern": BLOG_POST_DOCNAME
+                }
+            }
+        },
+        
         # 9. Route from HITL (content approval)
         "route_content_approval": {
             "node_id": "route_content_approval",
             "node_name": "router_node",
             "node_config": {
-                "choices": ["save_final_draft", "check_iteration_limit", "output_node", "save_draft"],
+                "choices": ["save_final_draft", "check_iteration_limit", "delete_draft_on_cancel", "save_draft"],
                 "allow_multiple": False,
                 "choices_with_conditions": [
                     {
@@ -512,7 +517,7 @@ workflow_graph_schema = {
                         "target_value": "provide_feedback"
                     },
                     {
-                        "choice_id": "output_node",
+                        "choice_id": "delete_draft_on_cancel",
                         "input_path": "user_action",
                         "target_value": "cancel_workflow"
                     },
@@ -522,7 +527,7 @@ workflow_graph_schema = {
                         "target_value": "draft"
                     }
                 ],
-                "default_choice": "output_node"
+                "default_choice": "delete_draft_on_cancel"
             }
         },
         
@@ -635,11 +640,6 @@ workflow_graph_schema = {
                             "original_content": "original_content",
                             "update_instructions": "update_instructions",
                         }
-                    },
-                    "system_prompt": {
-                        "id": "system_prompt",
-                        "template": CONTENT_GENERATION_SYSTEM_PROMPT,
-                        "variables": {}
                     }
                 }
             }
@@ -849,9 +849,7 @@ workflow_graph_schema = {
         {
             "src_node_id": "content_generation_llm",
             "dst_node_id": "content_approval",
-            "mappings": [
-                {"src_field": "structured_output", "dst_field": "generated_content"}
-            ]
+            "mappings": []
         },
         
         # Content Generation LLM -> Store Initial Draft
@@ -966,10 +964,30 @@ workflow_graph_schema = {
             "dst_node_id": "save_draft"
         },
         
-        # Router -> Output Node (workflow cancelled)
+        # Router -> Delete Draft on Cancel (control flow)
         {
             "src_node_id": "route_content_approval",
-            "dst_node_id": "output_node"
+            "dst_node_id": "delete_draft_on_cancel"
+        },
+        
+        # State -> Delete Draft on Cancel (provide company_name and post_uuid)
+        {
+            "src_node_id": "$graph_state",
+            "dst_node_id": "delete_draft_on_cancel",
+            "mappings": [
+                {"src_field": "company_name", "dst_field": "company_name"},
+                {"src_field": "post_uuid", "dst_field": "post_uuid"}
+            ]
+        },
+        
+        # Delete Draft on Cancel -> Output Node
+        {
+            "src_node_id": "delete_draft_on_cancel",
+            "dst_node_id": "output_node",
+            "mappings": [
+                {"src_field": "deleted_count", "dst_field": "cancelled_drafts_deleted"},
+                {"src_field": "deleted_documents", "dst_field": "cancelled_draft_details"}
+            ]
         },
         
         # State -> Save as Draft
@@ -1043,9 +1061,7 @@ workflow_graph_schema = {
             "src_node_id": "construct_content_update_prompt",
             "dst_node_id": "content_generation_llm",
             "mappings": [
-                {"src_field": "content_update_prompt", "dst_field": "user_prompt"},
-                {"src_field": "system_prompt", "dst_field": "system_prompt"}
-            ]
+                {"src_field": "content_update_prompt", "dst_field": "user_prompt"}            ]
         },
         
         # State -> Content Generation LLM (provide message history for iteration)
@@ -1501,6 +1517,17 @@ async def main_test_brief_to_blog():
     
     # Predefined HITL inputs for comprehensive testing
     predefined_hitl_inputs = [
+        # Test Case: Cancel workflow and delete draft
+        # Uncomment this to test the cancel workflow functionality with draft deletion
+        # {
+        #     "user_action": "cancel_workflow",
+        #     "revision_feedback": "Cancelling workflow - not needed anymore",
+        #     "updated_content_draft": {
+        #         "title": "Cancelled Draft",
+        #         "main_content": "This draft will be deleted when workflow is cancelled."
+        #     }
+        # }
+        
         # 1) Content approval: provide feedback first (triggers revision loop)
         {
             "user_action": "provide_feedback",
