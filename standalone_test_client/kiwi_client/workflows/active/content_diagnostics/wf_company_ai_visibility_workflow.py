@@ -56,6 +56,8 @@ LLM_MODEL = "claude-sonnet-4-20250514"
 LLM_TEMPERATURE = 0.5
 LLM_MAX_TOKENS = 5000
 
+MAX_TOKENS_FOR_COVERAGE_REPORT = 10000
+
 workflow_graph_schema = {
     "nodes": {
         # 1) Input
@@ -66,8 +68,8 @@ workflow_graph_schema = {
             "dynamic_output_schema": {
                 "fields": {
                     "company_name": {"type": "str", "required": True},
-                    "enable_cache": {"type": "bool", "required": False},
-                    "cache_lookback_days": {"type": "int", "required": False},
+                    "enable_cache": {"type": "bool", "default": True, "required": False},
+                    "cache_lookback_days": {"type": "int", "default": 7, "required": False},
                 }
             },
         },
@@ -280,7 +282,7 @@ workflow_graph_schema = {
                 "llm_config": {
                     "model_spec": {"provider": LLM_PROVIDER, "model": LLM_MODEL},
                     "temperature": 0.4,
-                    "max_tokens": 3000,
+                    "max_tokens": MAX_TOKENS_FOR_COVERAGE_REPORT,
                 },
                 "output_schema": {"schema_definition": BLOG_COVERAGE_REPORT_SCHEMA, "convert_loaded_schema_to_pydantic": False},
             },
@@ -328,7 +330,7 @@ workflow_graph_schema = {
                 "llm_config": {
                     "model_spec": {"provider": LLM_PROVIDER, "model": LLM_MODEL},
                     "temperature": 0.4,
-                    "max_tokens": 3500,
+                    "max_tokens": MAX_TOKENS_FOR_COVERAGE_REPORT,
                 },
                 "output_schema": {"schema_definition": COMPANY_COMP_REPORT_SCHEMA, "convert_loaded_schema_to_pydantic": False},
             },
