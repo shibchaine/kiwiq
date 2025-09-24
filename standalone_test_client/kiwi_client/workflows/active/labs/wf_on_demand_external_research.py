@@ -41,6 +41,24 @@ from kiwi_client.workflows.active.document_models.customer_docs import (
     EXTERNAL_RESEARCH_REPORT_NAMESPACE_TEMPLATE,
 )
 
+# Import LLM inputs
+from kiwi_client.workflows.active.labs.llm_inputs.on_demand_external_research import (
+    # System prompts
+    DEFAULT_RESEARCH_SYSTEM_PROMPT,
+    RESEARCH_NAME_GENERATION_SYSTEM_PROMPT,
+    
+    # User prompt templates
+    DEFAULT_RESEARCH_USER_PROMPT_TEMPLATE,
+    RESEARCH_NAME_GENERATION_USER_PROMPT_TEMPLATE,
+    FEEDBACK_REVISION_USER_PROMPT_TEMPLATE,
+    
+    # Schemas
+    RESEARCH_NAME_OUTPUT_SCHEMA,
+    
+    # Code runner configurations
+    SAVE_CONFIG_GENERATION_CODE,
+)
+
 # Configuration constants
 MAX_LLM_ITERATIONS = 10  # Maximum LLM loop iterations
 
@@ -54,145 +72,7 @@ GPT_MINI_MODEL = "gpt-5-mini"
 # LLM Configuration
 TEMPERATURE = 0.7
 MAX_TOKENS = 8000
-
-# Prompts
-DEFAULT_RESEARCH_SYSTEM_PROMPT = """You are an expert researcher with access to web search capabilities. 
-Your task is to conduct thorough, comprehensive research on the given topic and provide well-structured, 
-detailed insights with proper citations.
-
-Please:
-1. Search for current and relevant information from reliable sources
-2. Analyze multiple perspectives and viewpoints on the topic
-3. Provide clear, structured insights with detailed explanations
-4. Include specific examples, data, statistics, and case studies when available
-5. Cite your sources appropriately with URLs and publication details
-6. Organize your findings in a logical, easy-to-follow structure
-7. Highlight key findings and actionable insights
-8. Address potential limitations or gaps in the research
-
-Use your web search tools effectively to conduct comprehensive research across multiple sources and domains."""
-
-DEFAULT_RESEARCH_USER_PROMPT_TEMPLATE = """Please conduct comprehensive research on the following topic:
-
-**Research Context:** {research_context}
-
-Please provide a detailed research report that includes:
-
-1. **Executive Summary** - Key findings and insights (2-3 paragraphs)
-2. **Background & Context** - Historical context and current state
-3. **Key Findings** - Main research insights organized by themes
-4. **Data & Statistics** - Relevant metrics, trends, and quantitative insights
-5. **Expert Perspectives** - Quotes and insights from industry experts
-6. **Case Studies & Examples** - Real-world applications and examples
-7. **Future Outlook** - Trends, predictions, and implications
-8. **Sources & References** - Complete list of sources with URLs and dates
-9. **Research Limitations** - Any gaps or limitations in available information
-
-Please ensure all findings are current (within the last 2 years when possible) and from credible sources. 
-Include direct quotes where relevant and provide specific data points to support your analysis."""
-
-RESEARCH_NAME_GENERATION_SYSTEM_PROMPT = """You are an expert at creating concise, descriptive names for research reports. 
-Generate a clear, professional name that captures the essence of the research topic in 5-15 words."""
-
-RESEARCH_NAME_GENERATION_USER_PROMPT_TEMPLATE = """Based on the following research context, generate a concise, professional name for this research report.
-
-Research Context: {research_context}
-
-The name should be:
-- 5-15 words long
-- Clear and descriptive
-- Professional and suitable for a research report title
-- Capture the key essence of the research topic
-- Use title case formatting"""
-
-# Pydantic model for research name generation output
-class ResearchNameOutput(BaseModel):
-    """Output schema for research name generation."""
-    research_name: str = Field(
-        ..., 
-        description="A concise, professional name for the research report (5-15 words)"
-    )
-
-# Generate JSON schema from Pydantic model
-RESEARCH_NAME_OUTPUT_SCHEMA = ResearchNameOutput.model_json_schema()
-
-# UUID concatenation code for code runner
-SAVE_CONFIG_GENERATION_CODE = '''
-import uuid
-
-# Get inputs
-research_name = INPUT.get("research_name", "research_report")
-asset_name = INPUT.get("asset_name", "default_asset")
-input_namespace = INPUT.get("namespace")
-input_docname = INPUT.get("docname")
-input_is_shared = INPUT.get("is_shared")
-
-# Generate a UUID suffix
-uuid_suffix = str(uuid.uuid4())[:8]  # Use first 8 characters for readability
-
-# Clean the research name (remove special chars but keep spaces and case)
-import re
-clean_name = re.sub(r'[^a-zA-Z0-9\s]', '', research_name)  # Remove special chars
-clean_name = " ".join(clean_name.split()[:10])
-
-# Process namespace
-if input_namespace:
-    if "{item}" in input_namespace:
-        namespace = input_namespace.replace("{item}", asset_name)
-    else:
-        namespace = input_namespace
-else:
-    # Default namespace with asset name
-    namespace = f"external_research_reports_{asset_name}"
-
-# Process docname
-if input_docname:
-    if "{item}" in input_docname:
-        # Replace {item} with just the uuid suffix
-        docname = input_docname.replace("{item}", uuid_suffix)
-    else:
-        # Just attach suffix to provided docname
-        docname = f"{input_docname}_{uuid_suffix}"
-else:
-    # Generate docname from clean research name and suffix
-    docname = f"{clean_name}_{uuid_suffix}"
-
-# Process is_shared (default to False if not provided or None)
-is_shared = bool(input_is_shared) if input_is_shared is not None else False
-
-# Generate save config
-# save_config = {
-#     "namespace": namespace,
-#     "docname": docname,
-#     "is_shared": is_shared
-# }
-
-save_config = [
-    {
-        "input_field_path": "research_content",
-        "target_path": {
-            "filename_config": {
-                "static_namespace": namespace,
-                "static_docname": docname
-            }
-        },
-        "is_shared": is_shared
-    }
-]
-
-# Set result
-RESULT = {
-    "save_config": save_config,
-    "final_docname": docname,
-    "uuid_suffix": uuid_suffix,
-    "clean_name": clean_name
-}
-
-
-
-
-
-'''
+RESEARCH_NAME_MAX_TOKENS = 500
 
 # Workflow JSON structure
 workflow_graph_schema = {
@@ -230,6 +110,12 @@ workflow_graph_schema = {
                         "required": False,
                         "default": False,
                         "description": "Optional flag to determine if research report should be shared. Defaults to False"
+                    },
+                    "load_additional_user_files": {
+                        "type": "list",
+                        "required": False,
+                        "default": [],
+                        "description": "Optional list of additional user files to load for research context. Each item should have 'namespace', 'docname', and 'is_shared' fields."
                     }
                 }
             }
@@ -309,7 +195,8 @@ workflow_graph_schema = {
                         "model": GPT_MINI_MODEL
                     },
                     "temperature": TEMPERATURE,
-                    "max_tokens": MAX_TOKENS
+                    "max_tokens": RESEARCH_NAME_MAX_TOKENS,
+                    "reasoning_effort_class": "low",  # low, medium, high
                 },
                 "default_system_prompt": RESEARCH_NAME_GENERATION_SYSTEM_PROMPT,
                 "output_schema": {
@@ -319,6 +206,32 @@ workflow_graph_schema = {
             }
         },
         
+        # 3a. Transform Additional User Files Format (if provided)
+        "transform_additional_files_config": {
+            "node_id": "transform_additional_files_config",
+            "node_name": "transform_data",
+            "node_config": {
+                "apply_transform_to_each_item_in_list_at_path": "load_additional_user_files",
+                "base_object": {
+                    "output_field_name": "additional_user_files"
+                },
+                "mappings": [
+                    {"source_path": "namespace", "destination_path": "filename_config.static_namespace"},
+                    {"source_path": "docname", "destination_path": "filename_config.static_docname"},
+                    {"source_path": "is_shared", "destination_path": "is_shared"}
+                ]
+            }
+        },
+
+        # 3b. Load Additional User Files (conditional)
+        "load_additional_user_files_node": {
+            "node_id": "load_additional_user_files_node", 
+            "node_name": "load_customer_data",
+            "node_config": {
+                "load_configs_input_path": "transformed_data"
+            }
+        },
+
         # 6. Generate Save Config with UUID
         "generate_save_config": {
             "node_id": "generate_save_config",
@@ -336,16 +249,19 @@ workflow_graph_schema = {
         "construct_research_prompt": {
             "node_id": "construct_research_prompt",
             "node_name": "prompt_constructor",
+            "defer_node": True,
             "node_config": {
                 "prompt_templates": {
                     "research_user_prompt": {
                         "id": "research_user_prompt",
                         "template": DEFAULT_RESEARCH_USER_PROMPT_TEMPLATE,
                         "variables": {
-                            "research_context": None
+                            "research_context": None,
+                            "additional_user_files": ""
                         },
                         "construct_options": {
-                            "research_context": "research_context"
+                            "research_context": "research_context",
+                            "additional_user_files": "additional_user_files"
                         }
                     }
                 }
@@ -360,14 +276,14 @@ workflow_graph_schema = {
                 "prompt_templates": {
                     "revision_user_prompt": {
                         "id": "revision_user_prompt", 
-                        "template": "{research_context}\n\n**Revision Request:**\n{revision_feedback}\n\nPlease address the above feedback and improve the research accordingly.",
+                        "template": FEEDBACK_REVISION_USER_PROMPT_TEMPLATE,
                         "variables": {
-                            "research_context": None,
-                            "revision_feedback": None
+                            "revision_feedback": None,
+                            "hitl_additional_user_files": ""
                         },
                         "construct_options": {
-                            "research_context": "research_context",
-                            "revision_feedback": "revision_feedback"
+                            "revision_feedback": "revision_feedback",
+                            "hitl_additional_user_files": "hitl_additional_user_files"
                         }
                     }
                 }
@@ -418,6 +334,12 @@ workflow_graph_schema = {
                         "required": False,
                         "description": "Feedback for research improvements (required if action is request_revisions)"
                     },
+                    "load_additional_user_files": {
+                        "type": "list",
+                        "required": False,
+                        "default": [],
+                        "description": "Optional list of additional user files to load for research feedback analysis. Each item should have 'namespace', 'docname', and 'is_shared' fields."
+                    }
                 }
             }
         },
@@ -427,11 +349,11 @@ workflow_graph_schema = {
             "node_id": "route_research_approval",
             "node_name": "router_node",
             "node_config": {
-                "choices": ["save_final_research", "check_iteration_limit", "output_node"],
+                "choices": ["check_iteration_limit", "output_node"],  # "save_final_research", 
                 "allow_multiple": False,
                 "choices_with_conditions": [
                     {
-                        "choice_id": "save_final_research",
+                        "choice_id": "output_node",  # output_node  save_final_research
                         "input_path": "user_action",
                         "target_value": "approve"
                     },
@@ -477,6 +399,7 @@ workflow_graph_schema = {
         "route_iteration_check": {
             "node_id": "route_iteration_check",
             "node_name": "router_node",
+            "defer_node": True,
             "node_config": {
                 "choices": ["construct_feedback_prompt", "output_node"],
                 "allow_multiple": False,
@@ -496,16 +419,42 @@ workflow_graph_schema = {
             }
         },
         
-        # 15. Save Final Research
-        "save_final_research": {
-            "node_id": "save_final_research",
-            "node_name": "store_customer_data",
+        # # 15. Save Final Research
+        # "save_final_research": {
+        #     "node_id": "save_final_research",
+        #     "node_name": "store_customer_data",
+        #     "node_config": {
+        #         "store_configs_input_path": "save_config",
+        #     }
+        # },
+        
+        # 15. Transform HITL Additional Files Format
+        "transform_hitl_additional_files_config": {
+            "node_id": "transform_hitl_additional_files_config",
+            "node_name": "transform_data",
             "node_config": {
-                "store_configs_input_path": "save_config",
+                "apply_transform_to_each_item_in_list_at_path": "load_additional_user_files",
+                "base_object": {
+                    "output_field_name": "hitl_additional_user_files"
+                },
+                "mappings": [
+                    {"source_path": "namespace", "destination_path": "filename_config.static_namespace"},
+                    {"source_path": "docname", "destination_path": "filename_config.static_docname"},
+                    {"source_path": "is_shared", "destination_path": "is_shared"}
+                ]
+            }
+        },
+
+        # 16. Load HITL Additional User Files
+        "load_hitl_additional_user_files_node": {
+            "node_id": "load_hitl_additional_user_files_node",
+            "node_name": "load_customer_data",
+            "node_config": {
+                "load_configs_input_path": "transformed_data"
             }
         },
         
-        # 16. Output Node
+        # 17. Output Node
         "output_node": {
             "node_id": "output_node",
             "node_name": "output_node",
@@ -523,10 +472,29 @@ workflow_graph_schema = {
                 {"src_field": "asset_name", "dst_field": "asset_name"},
                 {"src_field": "namespace", "dst_field": "namespace"},
                 {"src_field": "docname", "dst_field": "docname"},
-                {"src_field": "is_shared", "dst_field": "is_shared"}
+                {"src_field": "is_shared", "dst_field": "is_shared"},
+                {"src_field": "load_additional_user_files", "dst_field": "load_additional_user_files"}
             ]
         },
         
+        # Input -> Transform Additional Files Config
+        {
+            "src_node_id": "input_node",
+            "dst_node_id": "transform_additional_files_config",
+            "mappings": [
+                {"src_field": "load_additional_user_files", "dst_field": "load_additional_user_files"}
+            ]
+        },
+        
+        # Transform -> Load Additional Files (pass transformed config)
+        {
+            "src_node_id": "transform_additional_files_config",
+            "dst_node_id": "load_additional_user_files_node",
+            "mappings": [
+                {"src_field": "transformed_data", "dst_field": "transformed_data"}
+            ]
+        },
+
         # Input -> Check docname provided
         {
             "src_node_id": "input_node",
@@ -612,6 +580,16 @@ workflow_graph_schema = {
             "dst_node_id": "generate_save_config"
         },
         
+        # Load additional files -> Construct research prompt (pass additional files data)
+        {
+            "src_node_id": "load_additional_user_files_node",
+            "dst_node_id": "construct_research_prompt",
+            "data_only_edge": True,
+            "mappings": [
+                {"src_field": "additional_user_files", "dst_field": "additional_user_files"}
+            ]
+        },
+        
         # State -> Construct research prompt
         {
             "src_node_id": "$graph_state",
@@ -690,6 +668,25 @@ workflow_graph_schema = {
             "mappings": [
                 {"src_field": "revision_feedback", "dst_field": "revision_feedback"},
                 {"src_field": "user_action", "dst_field": "user_action"},
+                {"src_field": "load_additional_user_files", "dst_field": "hitl_load_additional_user_files"}
+            ]
+        },
+        
+        # HITL approval -> Transform HITL Additional Files Config
+        {
+            "src_node_id": "research_approval",
+            "dst_node_id": "transform_hitl_additional_files_config",
+            "mappings": [
+                {"src_field": "load_additional_user_files", "dst_field": "load_additional_user_files"}
+            ]
+        },
+        
+        # Transform HITL -> Load HITL Additional Files (pass transformed config)
+        {
+            "src_node_id": "transform_hitl_additional_files_config",
+            "dst_node_id": "load_hitl_additional_user_files_node",
+            "mappings": [
+                {"src_field": "transformed_data", "dst_field": "transformed_data"}
             ]
         },
         
@@ -702,21 +699,21 @@ workflow_graph_schema = {
             ]
         },
         
-        # Route -> Save final research
-        {
-            "src_node_id": "route_research_approval",
-            "dst_node_id": "save_final_research"
-        },
+        # # Route -> Save final research
+        # {
+        #     "src_node_id": "route_research_approval",
+        #     "dst_node_id": "save_final_research"
+        # },
         
-        # State -> Save final research (provide save config and research content)
-        {
-            "src_node_id": "$graph_state",
-            "dst_node_id": "save_final_research",
-            "mappings": [
-                {"src_field": "save_config", "dst_field": "save_config"},
-                {"src_field": "research_content", "dst_field": "research_content"}
-            ]
-        },
+        # # State -> Save final research (provide save config and research content)
+        # {
+        #     "src_node_id": "$graph_state",
+        #     "dst_node_id": "save_final_research",
+        #     "mappings": [
+        #         {"src_field": "save_config", "dst_field": "save_config"},
+        #         {"src_field": "research_content", "dst_field": "research_content"}
+        #     ]
+        # },
         
         # Route -> Check iteration limit
         {
@@ -742,10 +739,26 @@ workflow_graph_schema = {
             ]
         },
         
+        # Load HITL additional files -> Route iteration check (sync point)
+        {
+            "src_node_id": "load_hitl_additional_user_files_node",
+            "dst_node_id": "route_iteration_check"
+        },
+        
         # Route iteration -> Construct feedback prompt (loop back for revisions)
         {
             "src_node_id": "route_iteration_check",
             "dst_node_id": "construct_feedback_prompt"
+        },
+
+        # Load HITL additional files -> Construct feedback prompt (pass additional files data)
+        {
+            "src_node_id": "load_hitl_additional_user_files_node",
+            "dst_node_id": "construct_feedback_prompt",
+            "data_only_edge": True,
+            "mappings": [
+                {"src_field": "hitl_additional_user_files", "dst_field": "hitl_additional_user_files"}
+            ]
         },
 
         # State -> Construct feedback prompt (provide revision inputs)
@@ -753,7 +766,6 @@ workflow_graph_schema = {
             "src_node_id": "$graph_state",
             "dst_node_id": "construct_feedback_prompt",
             "mappings": [
-                {"src_field": "research_context", "dst_field": "research_context"},
                 {"src_field": "revision_feedback", "dst_field": "revision_feedback"}
             ]
         },
@@ -780,8 +792,9 @@ workflow_graph_schema = {
         
         # Save final research -> Output node
         {
-            "src_node_id": "save_final_research",
+            "src_node_id": "save_research_draft",
             "dst_node_id": "output_node",
+            "data_only_edge": True,
             "mappings": [
                 {"src_field": "paths_processed", "dst_field": "final_research_paths"}
             ]
@@ -803,6 +816,7 @@ workflow_graph_schema = {
         "$graph_state": {
             "reducer": {
                 "messages_history": "add_messages",
+                "hitl_load_additional_user_files": "replace"
             }
         }
     }
@@ -897,7 +911,15 @@ async def main_test_external_research():
             "asset_name": "healthcare_ai_2024",
             "namespace": "external_research_reports_healthcare_{item}",  # Will replace {item} with asset_name
             # "docname": "ai_healthcare_impact_2024_research",  # Commented out to test auto-generation
-            "is_shared": False
+            "is_shared": False,
+            # Example of optional additional user files to load during research
+            "load_additional_user_files": [
+                {
+                    "namespace": "research_context_files_healthcare",
+                    "docname": "ai_diagnostic_trends_2024",
+                    "is_shared": False
+                }
+            ]
         }
     }
     
@@ -907,6 +929,14 @@ async def main_test_external_research():
         {
             "user_action": "request_revisions",
             "revision_feedback": "Great start! Please expand the section on regulatory challenges and add more specific examples of AI diagnostic tools currently in use. Also, include more recent data from 2024 if available.",
+            # Example of optional additional user files to load for feedback analysis
+            "load_additional_user_files": [
+                {
+                    "namespace": "research_context_files_healthcare", 
+                    "docname": "fda_ai_medical_devices_2024",
+                    "is_shared": False
+                }
+            ]
         },
         
         # 2) Research approval: approve final version
@@ -916,9 +946,76 @@ async def main_test_external_research():
         }
     ]
     
-    # Setup and cleanup (no special docs needed)
-    setup_docs: List[SetupDocInfo] = []
-    cleanup_docs: List[CleanupDocInfo] = []
+    # Setup test documents including additional context files
+    setup_docs: List[SetupDocInfo] = [
+        # Initial additional context file
+        {
+            'namespace': "research_context_files_healthcare",
+            'docname': "ai_diagnostic_trends_2024",
+            'initial_data': {
+                "title": "AI Diagnostic Trends 2024",
+                "content": "Recent advances in AI diagnostic tools have shown significant promise. Key developments include FDA approval of new AI-powered imaging systems, integration with electronic health records, and improved accuracy in early disease detection.",
+                "key_statistics": [
+                    "73% increase in AI diagnostic tool approvals in 2024",
+                    "Medical imaging AI accuracy rates now exceed 95%",
+                    "40% reduction in diagnostic errors with AI assistance"
+                ],
+                "regulatory_updates": [
+                    "FDA released new guidelines for AI medical devices",
+                    "European Union updated medical device regulations for AI",
+                    "Increased focus on algorithm transparency and bias detection"
+                ]
+            },
+            'is_shared': False,
+            'is_versioned': False,
+            'initial_version': "None",
+            'is_system_entity': False
+        },
+        # HITL feedback additional context file
+        {
+            'namespace': "research_context_files_healthcare",
+            'docname': "fda_ai_medical_devices_2024",
+            'initial_data': {
+                "title": "FDA AI Medical Device Regulations 2024",
+                "content": "The FDA has implemented new regulatory frameworks for AI-powered medical devices, focusing on post-market monitoring and algorithm transparency.",
+                "approved_devices": [
+                    "AI-powered retinal screening systems",
+                    "Machine learning ECG analysis tools",
+                    "Computer-aided pathology diagnosis platforms"
+                ],
+                "regulatory_challenges": [
+                    "Algorithm drift monitoring requirements",
+                    "Clinical validation standards for AI",
+                    "Data quality and bias mitigation protocols"
+                ],
+                "compliance_requirements": [
+                    "Software lifecycle processes",
+                    "Real-world performance monitoring", 
+                    "Risk management for AI algorithms"
+                ]
+            },
+            'is_shared': False,
+            'is_versioned': False,
+            'initial_version': "None",
+            'is_system_entity': False
+        }
+    ]
+    cleanup_docs: List[CleanupDocInfo] = [
+        {
+            'namespace': "research_context_files_healthcare",
+            'docname': "ai_diagnostic_trends_2024",
+            'is_shared': False,
+            'is_versioned': False,
+            'is_system_entity': False
+        },
+        {
+            'namespace': "research_context_files_healthcare",
+            'docname': "fda_ai_medical_devices_2024",
+            'is_shared': False,
+            'is_versioned': False,
+            'is_system_entity': False
+        }
+    ]
     
     print(f"\n--- Running Scenario: {test_scenario['name']} ---")
     
