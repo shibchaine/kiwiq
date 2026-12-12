@@ -362,3 +362,11 @@ This project is provided for educational and research purposes only. Scraping we
 ## License
 
 Apache 2.0 — see the [LICENSE](LICENSE) file for details.
+
+
+## ⏳ Maintenance
+This is a personal spare-time project.
+Response latency may be long. Critical bugs get priority.
+## 📄 License
+![License-MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+[MIT](https://opensource.org/licenses/MIT)
